@@ -236,7 +236,67 @@ Desde aquí, **todos** los comandos del tutor son con `tutor …` (por ejemplo `
 
 ## 5. Cargar cursos (documentos y preguntas frecuentes)
 
-El tutor solo sabe lo que se le carga. Cada curso es una **carpeta dentro de `corpus/`** con los PDF y un archivo `corpus.json` que los describe.
+Hay dos caminos. **Con el campus (`CAMPUS_URL`), el campus es la única fuente (5.0)**: el tutor lee los materiales del campus y quita solo lo que se cargue a mano (carpetas de `corpus/`, FAQs del CSV) en cada revisión. Las carpetas de `corpus/` (5.1 y 5.2) quedan solo para probar el tutor sin Moodle.
+
+### 5.0 Leer los materiales del campus (una sola fuente)
+
+El docente sube sus PDF al curso en Moodle (actividades **Archivo** y **Carpeta**). El plugin `local_cee` del Grupo 3 publica la lista de lo que un estudiante matriculado ve hoy y `app/campus.py` la compara con la base del tutor cada `CAMPUS_CADA_MINUTOS`:
+
+| En el campus | En el tutor |
+| --- | --- |
+| Curso nuevo con materiales, o PDF nuevo | Se descarga y se carga |
+| PDF reemplazado | Versión nueva; la anterior y sus fragmentos se borran |
+| Curso o actividad renombrados | Solo cambia el título (sin volver a calcular vectores) |
+| Actividad o sección ocultas, con restricción de acceso, borradas; archivo quitado de una carpeta; curso oculto o borrado | Se borra el documento con sus fragmentos |
+| PDF escaneado, dañado o que no es PDF | No se carga; el escaneado queda anotado y no se reintenta hasta que cambie |
+| Campus apagado, clave mala o descarga a medias | No se toca nada; se reintenta en la siguiente vuelta |
+
+El PDF se baja a un temporal que se borra al terminar: el tutor guarda solo el texto y los vectores, no copias de los archivos. Si la lista no cambió, Moodle responde 304 y no se hace nada más. El hilo corre dentro de la API y usa el modelo de embeddings que ya está cargado, así que no gasta RAM extra.
+
+Configuración (`.env`, y `tutor up -d api` para aplicarla):
+
+```env
+CAMPUS_URL=http://host.docker.internal:8080   # el campus visto desde el contenedor
+CAMPUS_HOST=localhost:8080                    # dominio y puerto del wwwroot de Moodle
+CAMPUS_CLAVE=<la "Clave del tutor" de Moodle>
+CAMPUS_CADA_MINUTOS=5
+```
+
+- `instalar-servidor.ps1` del campus genera la clave, la pone en Moodle y escribe `CAMPUS_URL`, `CAMPUS_HOST` y `CAMPUS_CLAVE` en `C:\CEE-Campus\tutor-campus.env`, o directamente en el `.env` del tutor con `-RutaTutor <carpeta del tutor>`. En *Plugins locales > Materiales del tutor IA* se ve qué lee el tutor y qué no, con el motivo.
+- **Material general** (reglamento, guías): se sube a la portada del campus como Archivo o Carpeta. Llega con `"general": true` y lo ve todo el mundo.
+- `CAMPUS_HOST` hace falta porque Moodle redirige cualquier petición cuyo host no sea el de su `wwwroot`. En el servidor del CEE: `CAMPUS_HOST=campuscee.uni.pe` y `CAMPUS_URL=https://<IP de Windows vista desde WSL>` (con https el certificado se valida contra `CAMPUS_HOST`).
+- El Moodle local (`iniciar.bat`) tiene que escuchar en `127.0.0.1:8080`; con `localhost` PHP escucha solo en `::1` y el contenedor no llega.
+- Comandos: `tutor exec api python -m app.campus sincronizar` (ahora mismo) y `tutor exec api python -m app.campus estado` (cursos, materiales y errores).
+- **Sin duplicados:** lo cargado a mano se borra solo y las FAQs del CSV se desactivan en cada revisión correcta del campus (nunca si el campus no respondió). `python -m app.ingesta corpus|documento|faqs` avisa de esto.
+- Cada material del campus se identifica por su actividad (`cm<id>`, o `cm<id>/<archivo>` dentro de una carpeta), no por el título: dos cursos pueden tener un "Sílabo" cada uno. El título con el que se cita es "Curso – Actividad" (o "Curso – Carpeta – archivo"). El tipo (`temario`, `presentacion`, `manual`, …) sale del nombre ("Sílabo" → temario).
+- La tabla `campus_cursos` tiene todos los cursos visibles con su `codigo` (el `shortname` de Moodle), y `campus_materiales` relaciona cada documento con su curso.
+- La lectura es global: cada PDF se procesa una sola vez, no una vez por alumno.
+
+### 5.0.1 Cada alumno pregunta solo por sus cursos
+
+El widget lo agrega el plugin `local_cee` en cada página de quien inició sesión, ya con `data-token`, así que no hay que pegar nada en *HTML adicional*. El widget pide al campus (con la sesión de Moodle) un token firmado con `CAMPUS_CLAVE` y lo manda en la cabecera `X-Token-Campus`. El `<script>` que agrega es:
+
+```html
+<script src="/tutor/widget/tutor-cee.js" data-api="/tutor/api" data-token="/local/cee/tutor/token.php" defer></script>
+```
+
+`app/identidad.py` verifica el token: la firma (si se cambian los cursos en el navegador, no coincide) y el vencimiento (una hora; si venció, responde 401 y el widget pide otro). Después deja en la variable de sesión de PostgreSQL `tutor.cursos` los ids de los cursos del alumno, y la vista `fragmentos_vigentes` filtra con ella. Así, todas las búsquedas (la normal, los seguimientos, las listas y el catálogo) respetan los cursos sin cambiar cada consulta.
+
+| Quién pregunta | Qué material usa el tutor |
+| --- | --- |
+| Alumno o docente | Sus cursos y el material general (portada del campus) |
+| Coordinación (gestor de categoría) | Los cursos de su categoría y el material general |
+| Administración del sitio | Todo |
+| Sin token (sin sesión, o widget sin `data-token`) | Solo el material general (portada del campus) |
+| Token vencido o alterado | 401; el widget pide otro token una vez |
+| Tutor sin `CAMPUS_CLAVE` | Todo, como antes |
+
+- El token no trae nombre ni correo: solo un id opaco, que el tutor usa para el límite de preguntas por minuto (por persona y no por IP; en el CEE muchos alumnos salen por la misma IP), y los ids de los cursos.
+- El índice de palabras se arma una sola vez para todos. Los fragmentos de otros cursos se descartan al buscar, y `hnsw.iterative_scan` hace que el índice vectorial siga buscando aunque el filtro descarte los primeros candidatos.
+- Lo que no viene del campus no existe para el tutor en este modo: se borra en la siguiente revisión.
+- La ingesta, el benchmark, `app.diagnostico` y las pruebas no ponen la variable, así que ven todo.
+
+Sin campus (`CAMPUS_URL` vacío), las carpetas de `corpus/` se cargan como antes:
 
 ### 5.1 Formato de `corpus.json`
 
@@ -361,7 +421,7 @@ El Apache del campus pasa `/tutor/` al tutor. Así el tutor hereda el dominio y 
 5. En HTML adicional, **con rutas relativas** (sirven igual con la IP, con el dominio que dé OTI, con http o https):
 
    ```html
-   <script src="/tutor/widget/tutor-cee.js" data-api="/tutor/api" defer></script>
+   <script src="/tutor/widget/tutor-cee.js" data-api="/tutor/api" data-token="/local/cee/tutor/token.php" defer></script>
    ```
 
 Aquí no hace falta tocar `ORIGENES_PERMITIDOS` (todo va por el mismo origen que el campus). El archivo `apache-tutor.conf` solo usa `mod_proxy` y `mod_proxy_http` (los carga si faltan) y pasa únicamente `/tutor/`; todo lo demás sigue siendo Moodle. Para quitarlo: borra la línea `IncludeOptional` (o el archivo) y reinicia Apache.

@@ -485,7 +485,7 @@ Pasos (los hace Edward o quien administre el Apache del campus):
 5. En Moodle (*Administración del sitio → Apariencia → HTML adicional → "Antes de cerrar BODY"*):
 
 ```html
-<script src="/tutor/widget/tutor-cee.js" data-api="/tutor/api" defer></script>
+<script src="/tutor/widget/tutor-cee.js" data-api="/tutor/api" data-token="/local/cee/tutor/token.php" defer></script>
 ```
 
 Con rutas relativas, la misma línea sirve con la IP de la red local, con el dominio que dé OTI, con http o con https: no hay que tocarla cuando cambie la URL. Todo queda en el mismo origen que el campus: sin CORS (no hace falta `ORIGENES_PERMITIDOS`), con el HTTPS del campus, y Apache manda el `X-Forwarded-For` de cada alumno (el límite por minuto vuelve a ser por alumno). Probado el 23/11/2026 en la nube con Apache 2.4.62 + este archivo + el Nginx del tutor: el widget, `/tutor/api/*` con la IP del cliente primero en `X-Forwarded-For`, `/tutor/api/docs` → 404 y el resto de rutas siguen siendo del Apache.

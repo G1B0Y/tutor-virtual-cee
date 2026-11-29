@@ -115,7 +115,8 @@ Plan de trabajo del MVP del Tutor Virtual del CEE FIIS-UNI (Grupo 5). Se desarro
 
 - [x] Guía de despliegue en Windows por AnyDesk y archivos (`docs/DESPLIEGUE.md`, `docker-compose.cee.yml`, `infra/web/`, `infra/cee/`) (22/11). Falta ensayarla en la PC de Alfredo.
 - [x] Guía para que el equipo del campus instale el tutor en su PC y lo integre a su Moodle (`docs/GUIA_INTEGRACION_CAMPUS.md`, 27/11); repo público.
-- [ ] Unir todo a `main` (PR de la guía, que incluye los PR #1–#5) y que Edward (Grupo 3) lo pruebe en su Moodle.
+- [x] El tutor lee los materiales y cursos del campus Moodle y responde a cada alumno solo con los de sus cursos (código de Edward, 29/11).
+- [ ] Unir todo a `main` (PR #6, que incluye los PR #1–#5) y que Edward use este repo en vez de su copia; subir el material a Moodle.
 - [ ] Pruebas de carga en el equipo real (latencia, RAM, límite seguro de concurrencia).
 - [ ] Instalación según lo que autorice TI (Ubuntu o plan B en Windows: WSL2 + Docker Engine, `docs/DESPLIEGUE.md`).
 - [ ] Respaldo de PostgreSQL y documentos con restauración probada.
