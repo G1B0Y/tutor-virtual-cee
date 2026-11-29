@@ -29,12 +29,20 @@ body { margin: 0; background: var(--fondo); }
 .tutor { position: fixed; right: 16px; bottom: 16px; z-index: 1000; display: flex; flex-direction: column; align-items: flex-end; gap: 12px; }
 .tutor-boton { width: 60px; height: 60px; padding: 0; border-radius: 50%; border: 0; overflow: hidden; background: var(--cee-rojo); color: #fff; font-size: 26px; cursor: pointer; box-shadow: 0 4px 14px rgb(0 0 0 / 0.25); }
 .tutor-boton { display: grid; place-items: center; }
-.tutor-boton img { width: 76%; height: 76%; display: block; }
+.tutor-boton svg { width: 100%; height: 100%; display: block; }
+.tutor-boton .robot-ojos { transform-box: fill-box; transform-origin: center; animation: robot-parpadeo 5s infinite; }
+.tutor-boton:hover .robot-antena { fill: #ffbf47; }
+@keyframes robot-parpadeo { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(0.1); } }
+.tutor-lanzador { position: relative; }
+.tutor-punto { position: absolute; right: 1px; bottom: 1px; width: 15px; height: 15px; box-sizing: border-box; border-radius: 50%; border: 2px solid #fff; background: #9ca3af; pointer-events: none; }
+.tutor-punto--disponible { background: #22c55e; }
+.tutor-punto--degradado { background: #f59e0b; }
+@media (prefers-reduced-motion: reduce) { .tutor-boton .robot-ojos { animation: none; } }
 .tutor-boton:hover { background: var(--cee-rojo-oscuro); }
 .tutor-boton:focus-visible, .tutor-cerrar:focus-visible { outline: 3px solid #ffbf47; outline-offset: 2px; }
 .tutor-panel { width: min(380px, calc(100vw - 32px)); height: min(560px, calc(100vh - 110px)); height: min(560px, calc(100dvh - 110px)); display: flex; flex-direction: column; background: #fff; border-radius: 14px; box-shadow: 0 10px 30px rgb(0 0 0 / 0.18); overflow: hidden; }
 .tutor-cabecera { display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: var(--cee-rojo); color: #fff; }
-.tutor-avatar { width: 38px; height: 38px; padding: 5px; box-sizing: border-box; border-radius: 50%; background: var(--cee-rojo-oscuro); border: 1px solid rgb(255 255 255 / 0.6); }
+.tutor-avatar { width: 38px; height: 38px; flex: none; border-radius: 50%; background: var(--cee-rojo-oscuro); border: 1px solid rgb(255 255 255 / 0.6); }
 .tutor-titulo { flex: 1; display: flex; flex-direction: column; gap: 2px; }
 .tutor-estado { font-size: 12px; opacity: 0.9; }
 .tutor-estado::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: #c9c9c9; }

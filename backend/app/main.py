@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from app.config import Configuracion, obtener_configuracion
-from app import pendientes
+from app import campus, identidad, pendientes
 from app.consulta import Respuesta, Turno, responder
 from app.limites import LimitePorMinuto, clave_del_alumno
 from app.rag.embeddings import Embeddings, crear_embeddings
@@ -48,7 +48,13 @@ async def ciclo_de_vida(_app: FastAPI):
         # En segundo plano: la API ya responde /salud mientras Ollama carga el modelo.
         llm = LLMOllama(config.ollama_url, config.llm_modelo, config.timeout_llm, config.max_tokens_respuesta)
         threading.Thread(target=precargar_modelos, args=(config, llm), daemon=True).start()
+    detener = threading.Event()
+    if config.campus_url and config.campus_clave:
+        threading.Thread(target=campus.vigilar, args=(config, detener), daemon=True, name="campus").start()
+        registro.info("Materiales del campus: se revisan cada %s min en %s", config.campus_cada_minutos,
+                      config.campus_url)
     yield
+    detener.set()
 
 
 app = FastAPI(
@@ -71,13 +77,34 @@ def obtener_limite() -> LimitePorMinuto:
     return LimitePorMinuto(obtener_configuracion().limite_por_minuto)
 
 
+def obtener_identidad(
+    x_token_campus: str | None = Header(default=None, description="Token firmado por el campus con los cursos"),
+    config: Configuracion = Depends(obtener_configuracion),
+) -> identidad.Identidad | None:
+    """None si el tutor no está conectado al campus (busca en todo). Conectado: sin token, solo el material general;
+    con token, también el de los cursos del alumno. Token vencido o falso: 401 (el widget pide otro al campus)."""
+    if not config.campus_clave:
+        return None
+    if not x_token_campus:
+        return identidad.ANONIMO
+    try:
+        return identidad.verificar(x_token_campus, config.campus_clave)
+    except identidad.TokenInvalido as error:
+        raise HTTPException(status_code=401, detail=f"Token del campus no válido ({error}).") from error
+
+
 def revisar_limite(
     request: Request,
     limite: LimitePorMinuto = Depends(obtener_limite),
     config: Configuracion = Depends(obtener_configuracion),
+    quien: identidad.Identidad | None = Depends(obtener_identidad),
 ) -> None:
     ip = request.client.host if request.client else None
-    espera = limite.esperar(clave_del_alumno(ip, request.headers.get("x-forwarded-for"), config.confiar_en_proxy))
+    # Con token, el límite es por persona (id opaco del campus) y no por IP: en la red del CEE muchos alumnos
+    # salen con la misma IP.
+    clave = (f"campus:{quien.usuario}" if quien is not None and quien.usuario else
+             clave_del_alumno(ip, request.headers.get("x-forwarded-for"), config.confiar_en_proxy))
+    espera = limite.esperar(clave)
     if espera:
         segundos = max(1, round(espera))
         raise HTTPException(
@@ -155,9 +182,13 @@ def consulta(
     llm: LLM = Depends(obtener_llm),
     turno: Turno = Depends(obtener_turno),
     config: Configuracion = Depends(obtener_configuracion),
+    quien: identidad.Identidad | None = Depends(obtener_identidad),
 ) -> Respuesta:
     """`estado`: respondida, faq, orientacion (saludo o pregunta sobre el tutor), sin_evidencia (se abstiene y
-    deriva), sin_llm (modelo caído) u ocupado. 429 si el alumno pasó el límite de preguntas por minuto."""
+    deriva), sin_llm (modelo caído) u ocupado. 429 si el alumno pasó el límite de preguntas por minuto.
+    401 si el token del campus (`X-Token-Campus`) venció o no es válido."""
+    if quien is not None:
+        identidad.aplicar(conexion, quien)
     return responder(datos.pregunta, conexion, emb, llm, turno, config, datos.anterior, datos.documento)
 
 

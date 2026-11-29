@@ -28,17 +28,41 @@ class ErrorDeIngesta(Exception):
     pass
 
 
-def cargar_documento(conexion: psycopg.Connection, emb: Embeddings, ruta: Path, titulo: str,
-                     tipo: str, curso: str | None = None) -> str:
-    """Carga un PDF como versión vigente de su documento. Devuelve un mensaje para la persona."""
-    inicio = time.monotonic()
-    datos = ruta.read_bytes()
-    hash_ = hashlib.sha256(datos).hexdigest()
-
+def preparar_pdf(ruta: Path) -> tuple[str, list[str], list]:
+    """(sha256, páginas, fragmentos) de un PDF. Error si no tiene texto: no se crea nada en la base."""
+    hash_ = hashlib.sha256(ruta.read_bytes()).hexdigest()
     paginas = extraer_paginas(ruta)
     fragmentos = fragmentar(paginas)
     if not fragmentos:
         raise ErrorDeIngesta(f"{ruta.name}: no tiene texto que se pueda leer (¿es un PDF escaneado?). No se cargó.")
+    return hash_, paginas, fragmentos
+
+
+def guardar_version(conexion: psycopg.Connection, emb: Embeddings, documento_id: int, archivo: str,
+                    hash_: str, paginas: list[str], fragmentos: list, inicio: float) -> str:
+    """Registra la versión nueva (retira la anterior) con sus fragmentos. Va dentro de una transacción."""
+    version_id = conexion.execute(
+        "SELECT registrar_version(%s, %s, %s, %s)", (documento_id, archivo, hash_, len(paginas))
+    ).fetchone()[0]
+    vectores = emb.codificar([f.texto for f in fragmentos])
+    with conexion.cursor() as cursor:
+        cursor.executemany(
+            "INSERT INTO fragmentos (version_id, orden, pagina, texto, embedding) VALUES (%s, %s, %s, %s, %s)",
+            [(version_id, f.orden, f.pagina, f.texto, como_vector(v)) for f, v in zip(fragmentos, vectores)],
+        )
+    version = conexion.execute("SELECT version FROM versiones_documento WHERE id = %s", (version_id,)).fetchone()[0]
+    conexion.execute(
+        "INSERT INTO eventos (tipo, estado, ms_total) VALUES ('ingesta', 'ok', %s)",
+        (int((time.monotonic() - inicio) * 1000),),
+    )
+    return f"{archivo}: versión {version} cargada ({_cantidad(len(paginas), 'página')}, {_cantidad(len(fragmentos), 'fragmento')})."
+
+
+def cargar_documento(conexion: psycopg.Connection, emb: Embeddings, ruta: Path, titulo: str,
+                     tipo: str, curso: str | None = None) -> str:
+    """Carga un PDF como versión vigente de su documento. Devuelve un mensaje para la persona."""
+    inicio = time.monotonic()
+    hash_, paginas, fragmentos = preparar_pdf(ruta)
 
     with conexion.transaction():
         # Candado por título hasta el fin de la transacción: si dos ingestas corren a la vez,
@@ -58,22 +82,7 @@ def cargar_documento(conexion: psycopg.Connection, emb: Embeddings, ruta: Path, 
             documento_id = conexion.execute(
                 "INSERT INTO documentos (titulo, curso, tipo) VALUES (%s, %s, %s) RETURNING id", (titulo, curso, tipo)
             ).fetchone()[0]
-
-        version_id = conexion.execute(
-            "SELECT registrar_version(%s, %s, %s, %s)", (documento_id, ruta.name, hash_, len(paginas))
-        ).fetchone()[0]
-        vectores = emb.codificar([f.texto for f in fragmentos])
-        with conexion.cursor() as cursor:
-            cursor.executemany(
-                "INSERT INTO fragmentos (version_id, orden, pagina, texto, embedding) VALUES (%s, %s, %s, %s, %s)",
-                [(version_id, f.orden, f.pagina, f.texto, como_vector(v)) for f, v in zip(fragmentos, vectores)],
-            )
-        version = conexion.execute("SELECT version FROM versiones_documento WHERE id = %s", (version_id,)).fetchone()[0]
-        conexion.execute(
-            "INSERT INTO eventos (tipo, estado, ms_total) VALUES ('ingesta', 'ok', %s)",
-            (int((time.monotonic() - inicio) * 1000),),
-        )
-    return f"{ruta.name}: versión {version} cargada ({_cantidad(len(paginas), 'página')}, {_cantidad(len(fragmentos), 'fragmento')})."
+        return guardar_version(conexion, emb, documento_id, ruta.name, hash_, paginas, fragmentos, inicio)
 
 
 def _cantidad(n: int, palabra: str) -> str:
@@ -189,6 +198,10 @@ def main(argumentos: list[str] | None = None) -> int:
     args = parser.parse_args(argumentos)
 
     config = obtener_configuracion()
+    if config.campus_url and args.accion in ("corpus", "documento", "faqs"):
+        print("Aviso: el tutor lee los materiales del campus (CAMPUS_URL) y el campus es la única fuente. Lo que "
+              "cargues a mano se quita en la próxima revisión (cada CAMPUS_CADA_MINUTOS). Sube el PDF al curso en "
+              "el campus, o a la portada si es material general.", file=sys.stderr)
     try:
         with psycopg.connect(config.database_url) as conexion:
             if args.accion == "estado":

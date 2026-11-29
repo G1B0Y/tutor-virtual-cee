@@ -68,6 +68,14 @@ services:
       CONFIAR_EN_PROXY: ${CONFIAR_EN_PROXY:-false}
       CLAVE_CEE: ${CLAVE_CEE:-}
       EMBEDDINGS_PROVEEDOR: ${EMBEDDINGS_PROVEEDOR:-sentence-transformers}
+      # Materiales de los cursos leídos del campus Moodle (app/campus.py). Vacías = no se lee el campus.
+      CAMPUS_URL: ${CAMPUS_URL:-}
+      CAMPUS_CLAVE: ${CAMPUS_CLAVE:-}
+      CAMPUS_HOST: ${CAMPUS_HOST:-}
+      CAMPUS_CADA_MINUTOS: ${CAMPUS_CADA_MINUTOS:-5}
+    # host.docker.internal = la PC donde corre el campus (Docker Desktop ya lo trae; Docker en WSL lo necesita).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       # Documentos para la ingesta (solo lectura) y caché del modelo de embeddings.
       - ./corpus:/corpus:ro

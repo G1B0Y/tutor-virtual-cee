@@ -7,7 +7,7 @@ import {
   type EstadoRespuesta,
   type Fuente,
 } from "./api";
-import simbolo from "./marca/cee-simbolo.png";
+import Robot from "./Robot";
 
 type Conexion = "revisando" | "disponible" | "degradado" | "sin-conexion";
 
@@ -30,27 +30,54 @@ const BIENVENIDA: Mensaje = {
   texto: "Hola, soy el tutor virtual del CEE. Pregúntame sobre tus cursos: temarios, módulos, separatas o el reglamento.",
 };
 
+// El estado del servicio se guarda 2 minutos en la sesión del navegador: el punto del botón
+// no consulta al tutor en cada página del campus.
+const CLAVE_SALUD = "tutor-cee-salud";
+const VIGENCIA_SALUD_MS = 2 * 60 * 1000;
+
+function saludGuardada(): Conexion | null {
+  try {
+    const g = JSON.parse(sessionStorage.getItem(CLAVE_SALUD) ?? "null") as { c: Conexion; t: number } | null;
+    return g && Date.now() - g.t < VIGENCIA_SALUD_MS ? g.c : null;
+  } catch {
+    return null;
+  }
+}
+
+function guardarSalud(c: Conexion): void {
+  try {
+    sessionStorage.setItem(CLAVE_SALUD, JSON.stringify({ c, t: Date.now() }));
+  } catch {
+    // Sin sessionStorage (modo privado estricto): se consulta cada vez.
+  }
+}
+
 function textoFuente(f: Fuente): string {
   return f.pagina ? `${f.titulo}, pág. ${f.pagina}` : f.titulo;
 }
 
 export function Widget() {
   const [abierto, setAbierto] = useState(false);
-  const [conexion, setConexion] = useState<Conexion>("revisando");
+  const [conexion, setConexion] = useState<Conexion>(() => saludGuardada() ?? "revisando");
   const [mensajes, setMensajes] = useState<Mensaje[]>([BIENVENIDA]);
   const [pregunta, setPregunta] = useState("");
   const [pensando, setPensando] = useState(false);
   const siguienteId = useRef(1);
   const finDeMensajes = useRef<HTMLDivElement>(null);
 
+  const actualizarConexion = (c: Conexion) => {
+    guardarSalud(c);
+    setConexion(c);
+  };
+
+  // Al cargar la página y al abrir el chat, salvo que haya un estado de hace menos de 2 minutos.
   useEffect(() => {
-    if (!abierto) return;
+    if (saludGuardada()) return;
     const control = new AbortController();
-    setConexion("revisando");
     consultarSalud(control.signal)
-      .then((r) => setConexion(r.estado === "ok" ? "disponible" : "degradado"))
+      .then((r) => actualizarConexion(r.estado === "ok" ? "disponible" : "degradado"))
       .catch(() => {
-        if (!control.signal.aborted) setConexion("sin-conexion");
+        if (!control.signal.aborted) actualizarConexion("sin-conexion");
       });
     return () => control.abort();
   }, [abierto]);
@@ -76,13 +103,13 @@ export function Widget() {
     try {
       const r = await consultar(texto, anterior, documento);
       agregar({ de: "bot", texto: r.respuesta, estado: r.estado, fuentes: r.fuentes });
-      setConexion("disponible");
+      actualizarConexion("disponible");
     } catch (error) {
       if (error instanceof LimiteDePreguntas) {
         agregar({ de: "bot", estado: "ocupado", texto: error.message });
       } else {
         agregar({ de: "bot", estado: "error", texto: "No pude conectarme con el tutor. Intenta de nuevo en unos minutos." });
-        setConexion("sin-conexion");
+        actualizarConexion("sin-conexion");
       }
     } finally {
       setPensando(false);
@@ -96,7 +123,7 @@ export function Widget() {
       {abierto && (
         <section className="tutor-panel" role="dialog" aria-label="Tutor Virtual del CEE">
           <header className="tutor-cabecera">
-            <img className="tutor-avatar" src={simbolo} alt="" />
+            <Robot className="tutor-avatar" />
             <div className="tutor-titulo">
               <strong>Tutor Virtual CEE</strong>
               <span className={`tutor-estado tutor-estado--${conexion}`}>{TEXTO_CONEXION[conexion]}</span>
@@ -144,15 +171,20 @@ export function Widget() {
           </form>
         </section>
       )}
-      <button
-        type="button"
-        className="tutor-boton"
-        onClick={() => setAbierto((a) => !a)}
-        aria-expanded={abierto}
-        aria-label={abierto ? "Cerrar el tutor virtual" : "Abrir el tutor virtual"}
-      >
-        {abierto ? "×" : <img src={simbolo} alt="" />}
-      </button>
+      <div className="tutor-lanzador">
+        <button
+          type="button"
+          className="tutor-boton"
+          onClick={() => setAbierto((a) => !a)}
+          aria-expanded={abierto}
+          aria-label={abierto ? "Cerrar el tutor virtual" : `Abrir el tutor virtual (${TEXTO_CONEXION[conexion]})`}
+        >
+          {abierto ? "×" : <Robot />}
+        </button>
+        {!abierto && conexion !== "revisando" && (
+          <span className={`tutor-punto tutor-punto--${conexion}`} title={TEXTO_CONEXION[conexion]} />
+        )}
+      </div>
     </div>
   );
 }

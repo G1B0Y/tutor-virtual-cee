@@ -138,15 +138,32 @@ _candado_indice = threading.Lock()
 
 
 def indice_lexico(conexion: psycopg.Connection) -> IndiceLexico:
-    """Se arma una vez y se rehace solo si cambió el material vigente (carga, reemplazo o retiro)."""
+    """Se arma una vez y se rehace solo si cambió el material vigente (carga, reemplazo o retiro).
+
+    Es uno solo para todos los alumnos (con el material de todos los cursos): los fragmentos de cursos ajenos se
+    descartan después, en `buscar_fragmentos`. Si se armara con el filtro de cada alumno, se reharía en cada
+    pregunta de un alumno distinto."""
     global _indice
-    firma = conexion.execute(
-        "SELECT count(*), coalesce(max(id), 0), coalesce(sum(id), 0) FROM fragmentos_vigentes").fetchone()
+    anterior = conexion.execute("SELECT current_setting('tutor.cursos', true)").fetchone()[0]
+    conexion.execute("SELECT set_config('tutor.cursos', '*', false)")
+    try:
+        firma = conexion.execute(
+            "SELECT count(*), coalesce(max(id), 0), coalesce(sum(id), 0) FROM fragmentos_vigentes").fetchone()
+        with _candado_indice:
+            if _indice is None or _indice[0] != tuple(firma):
+                filas = conexion.execute("SELECT id, titulo, texto FROM fragmentos_vigentes").fetchall()
+                _indice = (tuple(firma), IndiceLexico(filas))
+            return _indice[1]
+    finally:
+        conexion.execute("SELECT set_config('tutor.cursos', %s, false)", (anterior or "",))
+
+
+def invalidar_indice_lexico() -> None:
+    """Rehacer el índice en la próxima consulta: un cambio de título (curso o actividad renombrados en el campus)
+    no cambia la firma de los fragmentos."""
+    global _indice
     with _candado_indice:
-        if _indice is None or _indice[0] != tuple(firma):
-            filas = conexion.execute("SELECT id, titulo, texto FROM fragmentos_vigentes").fetchall()
-            _indice = (tuple(firma), IndiceLexico(filas))
-        return _indice[1]
+        _indice = None
 
 
 def buscar_fragmentos(conexion: psycopg.Connection, vector: list[float], limite: int,
@@ -170,7 +187,13 @@ def buscar_fragmentos(conexion: psycopg.Connection, vector: list[float], limite:
     consulta = terminos(texto)
     lexicos = indice.puntajes(consulta, titulo)
     siglas = indice.siglas_de(consulta)
-    mejores = sorted(lexicos, key=lexicos.get, reverse=True)[:candidatos]
+    mejores = sorted(lexicos, key=lexicos.get, reverse=True)[:candidatos * 10]
+    if mejores:
+        # Solo los que la vista deja ver a quien pregunta (sus cursos y el material general), en el mismo orden.
+        visibles = {i for (i,) in conexion.execute(
+            "SELECT id FROM fragmentos_vigentes WHERE id = ANY(%s)", (mejores,)).fetchall()}
+        mejores = [i for i in mejores if i in visibles]
+    mejores = mejores[:candidatos]
     faltan = [i for i in mejores if i not in {f[0] for f in cercanos}]
     if faltan:
         cercanos += conexion.execute(

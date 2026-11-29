@@ -78,6 +78,16 @@ class Configuracion(BaseSettings):
     # Clave para que el CEE vea las consultas pendientes (cabecera X-Clave-CEE). Vacía = listado desactivado.
     # Va solo en .env, nunca en el repo.
     clave_cee: str = ""
+    # Materiales de los cursos leídos del campus Moodle (app/campus.py, 28/11/2026): dirección del campus vista desde
+    # el contenedor (p. ej. http://host.docker.internal:8080 en local) y la misma clave que el administrador puso en
+    # Moodle (Plugins locales → Reglas del CEE → Clave del tutor). Vacías = no se lee el campus.
+    campus_url: str = ""
+    campus_clave: str = ""
+    # Dominio (y puerto) del wwwroot de Moodle si CAMPUS_URL usa otro nombre: Moodle redirige las peticiones con otro
+    # host. En local "localhost:8080"; en el servidor "campuscee.uni.pe" (con https se valida el certificado).
+    campus_host: str = ""
+    # Cada cuántos minutos se revisa la lista. Sin cambios, el campus responde 304 (una petición pequeña).
+    campus_cada_minutos: int = 5
     # Canal humano: lo define el CEE (pendiente). Se muestra cuando el bot no puede responder.
     mensaje_derivacion: str = (
         "Dejé registrada tu consulta para que el equipo del CEE la revise. "
